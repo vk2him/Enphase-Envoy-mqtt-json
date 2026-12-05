@@ -1,6 +1,6 @@
 name: "Stream mqtt from Enphase Envoy"
 description: "Converts Envoy Json to mqtt - V5, v7 and v8 with batteries"
-version: "1.0.25"
+version: "1.0.26"
 slug: "envoy_to_mqtt_json"
 init: false
 arch:
@@ -16,9 +16,6 @@ options:
   MQTT_PORT: 1883
   MQTT_TOPIC: /envoy/json
   ENVOY_HOST: envoy.local
-  ENVOY_PASSWORD: enter.envoy.password
-  ENVOY_USER: enter.enphase.userid@email.com
-  ENVOY_USER_PASS: enter.enphase.password
   ENVOY_USE_HTTPS: false
   USE_FREEDS: false
   BATTERY_INSTALLED: false
@@ -33,10 +30,12 @@ schema:
   MQTT_PORT: int
   MQTT_TOPIC: str
   ENVOY_HOST: str
-  ENVOY_PASSWORD: password
-  ENVOY_USER: str
-  ENVOY_USER_PASS: password
   ENVOY_USE_HTTPS: bool
+  # Firmware 7 and 8 only: the Enphase Enlighten account used to mint the Envoy
+  # token. Firmware 5 derives its own password from the serial, so these are
+  # optional and can be left empty.
+  ENVOY_USER: str?
+  ENVOY_USER_PASS: password?
   USE_FREEDS: bool
   BATTERY_INSTALLED: bool
   DEBUG: bool

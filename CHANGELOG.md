@@ -1,3 +1,5 @@
+v1.0.26 5th December 2026 - Resilient startup: the first /info request now has a timeout, retries for a few minutes and falls back to the other scheme if ENVOY_USE_HTTPS is wrong, so a transient outage or a firmware that dropped port 80 no longer kills the add-on with a traceback. The scheme that answered is reused by the polling and streaming loops. Malformed or unreadable /info now exits with a clear message instead of a NameError. ENVOY_PASSWORD removed (the installer password is always derived from the serial number); ENVOY_USER / ENVOY_USER_PASS are optional and only used by firmware 7 and 8. Error retries are floored at one second, stdout is unbuffered, and log timestamps are no longer frozen at process start.
+
 v1.0.25 13th November 2026 - Implemented HTTP connection pooling via requests.Session() to keep connections alive and significantly reduce processing load on the Envoy. With thanks to @justinh998
 
 v1.0.24 27th June 2026 - Changes to restore stream when used on Raspberry Pi on using Home Assistant v 2026.6.4 and Operating system version 6.18.33-haos-raspi. 
