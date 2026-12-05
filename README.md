@@ -4,6 +4,8 @@ A Python script that takes a real time json stream from an Enphase Envoy and pub
 
 Now works with 7.x.x and 8.x.x firmware - thanks to @helderd
 
+**Note - December 2026 - Startup is now resilient. The first request to the Envoy has a timeout and is retried for a few minutes instead of exiting with a traceback, so a blip during a Home Assistant restart no longer kills the add-on. It also falls back to the other scheme when `ENVOY_USE_HTTPS` is set wrongly, which matters because firmware D8.3.5286+ removed plain HTTP; whichever scheme answered is then used for polling and streaming. `ENVOY_PASSWORD` has been removed from the configuration - the installer password has always been derived from the serial number, so the field did nothing. `ENVOY_USER` and `ENVOY_USER_PASS` are now optional and only needed on firmware 7 and 8. Failed retries are capped at one per second, output is unbuffered so messages appear when they happen rather than in bursts, and log timestamps now show the time of the event instead of the time the add-on started. After updating, reload the add-on page (Ctrl/Cmd+Shift+R) if the Configuration tab still lists `ENVOY_PASSWORD`; the stored value is deleted automatically at startup.**
+
 **Note - November 2026 - All requests to the Envoy now share one HTTP session, so the HTTPS connection is kept alive instead of doing a full TLS handshake on every poll. This noticeably reduces the load on the Envoy. Added the POLL_INTERVAL and RETRY_DELAY options to set the wait after successful and failed requests (see Configuration via environment variables below); the defaults keep the previous behaviour. 
 Additionally, the polling speed is now customisable. Added `POLL_INTERVAL` and `RETRY_DELAY` options to set the wait time after successful and failed requests. If you do not set these variables, the script defaults to the original hardcoded timings (1 second for production, 0.6 seconds for live data). With thanks to @justinh998**
 
@@ -19,7 +21,7 @@ Additionally, the polling speed is now customisable. Added `POLL_INTERVAL` and `
 # Requirements
 
 - An Enphase Envoy running 5.x.x, 7.x.x or 8.x.x firmware.
-- For 7.x.x and 8.x.x a token is automatically downloaded from Enphase every time the addon is started, so you must include your Enphase account username and password in configutaion
+- For 7.x.x and 8.x.x a token is automatically downloaded from Enphase every time the addon is started, so you must include your Enphase account username and password in configuration. Firmware 5 derives its own password from the Envoy serial number and needs no Enphase account at all.
 - A mqtt broker that is already running - this can be external or use the `Mosquitto broker` from the Home Assistant Add-on store
     - If you use the HA broker add-on, create a Home Assistant user/password for mqtt as described in the `Mosquitto broker` installation instructions
 
@@ -354,14 +356,14 @@ runs entirely from the environment.
 | `MQTT_USER` | _(none)_ | MQTT username |
 | `MQTT_PASSWORD` | _(none)_ | MQTT password |
 | `ENVOY_HOST` | `envoy.local` | Envoy IP/hostname |
-| `ENVOY_USE_HTTPS` | `false` | Use HTTPS endpoints (firmware D8.3.5286+) |
-| `ENVOY_USER` | _(none)_ | Enphase Enlighten account email (FW7/8 token) |
-| `ENVOY_USER_PASS` | _(none)_ | Enphase Enlighten account password (FW7/8 token) |
+| `ENVOY_USE_HTTPS` | `false` | Preferred scheme. If it does not answer, the other one is tried automatically (firmware D8.3.5286+ needs `true`) |
+| `ENVOY_USER` | _(none)_ | Enphase Enlighten account email (FW7/8 token; not used on FW5) |
+| `ENVOY_USER_PASS` | _(none)_ | Enphase Enlighten account password (FW7/8 token; not used on FW5) |
 | `USE_FREEDS` | `false` | Publish a FREEDS grid-watts topic |
 | `BATTERY_INSTALLED` | `false` | Use the battery live-data endpoint |
 | `DEBUG` | `false` | Verbose debug logging |
 | `POLL_INTERVAL` | `0.6` (`1.0` for `production.json`) | Seconds to wait after a successful poll (FW7/8 only). Leave unset to use default timings. |
-| `RETRY_DELAY` | `0` | Seconds to wait after a failed request before retrying. `0` retries immediately. |
+| `RETRY_DELAY` | `0` | Seconds to wait after a failed request before retrying. Values below `1` are treated as `1`, so a missing Envoy cannot flood the log. |
 
 Booleans accept `true` or `false`. Numeric values use a dot as decimal
 separator (e.g. `0.6`); invalid values fall back to the default. The path to

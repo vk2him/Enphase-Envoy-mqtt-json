@@ -31,6 +31,7 @@ pp = pprint.PrettyPrinter()
 import xml.etree.ElementTree as ET
 import hashlib
 import os
+import sys
 session = requests.Session()
 
 
@@ -62,8 +63,18 @@ def get_float_option(key, default):
         return float(default)
 ##
 
-now = datetime.now()
-dt_string = now.strftime("%d/%m/%Y %H:%M:%S")
+class _Timestamp:
+    """Formats the current time on every use.
+
+    This used to be a plain string built once at import, so every log line
+    carried the time the add-on started instead of when the event happened.
+    """
+
+    def __str__(self):
+        return datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+
+
+dt_string = _Timestamp()
 #print ("date =", dt_string)
 
 #
@@ -106,18 +117,56 @@ def is_json_valid(json_data):
     return True
 
 # Get info
-if ENVOY_USE_HTTPS:
-    url_info ='https://%s/info' % ENVOY_HOST
-else:
-    url_info ='http://%s/info' % ENVOY_HOST
+ENVOY_SCHEME = None  # resolved by fetch_envoy_info(): 'http' or 'https'
 
-response_info = session.get(url_info, verify=False)
-if response_info.status_code != 200:
-    print(dt_string,'Failed connect to Envoy to get info got ', response_info, 'Verify URL', url_info )
-else:
+
+def fetch_envoy_info(host, use_https, attempts=12, wait=5, timeout=5):
+    """Fetch /info from the Envoy, retrying and auto-detecting the scheme.
+
+    A single failed connection must not kill the add-on: straight after a Home
+    Assistant restart the network path to the Envoy may not be up yet. Firmware
+    D8.3.5286 and later also dropped the plain HTTP endpoints, so a wrong
+    ENVOY_USE_HTTPS setting must not be fatal either - the other scheme is
+    tried and, if it works, logged as the value to set.
+    """
+    preferred = 'https' if use_https else 'http'
+    fallback = 'http' if use_https else 'https'
+    for attempt in range(1, attempts + 1):
+        for scheme in (preferred, fallback):
+            url = '%s://%s/info' % (scheme, host)
+            try:
+                response = session.get(url, timeout=timeout, verify=False)
+            except requests.exceptions.RequestException as err:
+                print(dt_string, 'Cannot reach Envoy at', url,
+                      '(attempt %d of %d): %s' % (attempt, attempts, err))
+                continue
+            if response.status_code != 200:
+                print(dt_string, 'Envoy /info returned', response.status_code, 'from', url)
+                continue
+            if scheme != preferred:
+                print(dt_string, 'Envoy only answers on', scheme, '- set ENVOY_USE_HTTPS to',
+                      'true' if scheme == 'https' else 'false', 'to skip this probe')
+            return response, url, scheme
+        if attempt < attempts:
+            time.sleep(wait)
+    return None, None, None
+
+
+response_info, url_info, ENVOY_SCHEME = fetch_envoy_info(ENVOY_HOST, ENVOY_USE_HTTPS)
+if response_info is None:
+    print(dt_string, 'Giving up on the Envoy - check ENVOY_HOST, that it is powered on,'
+          ' and whether it requires ENVOY_USE_HTTPS')
+    sys.exit(1)
+print(dt_string, 'Using', ENVOY_SCHEME, 'for the Envoy at', ENVOY_HOST)
+
+serialNumber = []
+version = []
+try:
     root = ET.fromstring(response_info.content)
     serialNumber = [child.text for child in root.iter('sn')]
     version = [child.text for child in root.iter('software')]
+except ET.ParseError as err:
+    print(dt_string, 'Cannot decode /info from', url_info, ':', err)
 
 if len(serialNumber) != 0:
     serialNumber = serialNumber[0]
@@ -125,7 +174,9 @@ if len(serialNumber) != 0:
 else:
     print (dt_string,'Cannot decode serial number did not got valid XML for <sn> from ', url_info)
     print (dt_string,'Response content:', response_info.content)
+    sys.exit(1)
 
+envoy_version = None
 if len(version) != 0:
     if version[0].count('D7.') == 1:
         print (dt_string,'Detected FW version 7')
@@ -144,6 +195,14 @@ if len(version) != 0:
 else:
     print (dt_string,'Cannot decode firmware version, did not got valid XML for <software> from ', url_info)
     print (dt_string,'Response content:', response_info.content)
+
+if envoy_version is None:
+    print (dt_string,'Cannot determine the Envoy firmware version, will not start')
+    sys.exit(1)
+
+if envoy_version != 5 and (not ENVOY_USER or not ENVOY_USER_PASS):
+    print (dt_string,'Firmware', envoy_version, 'needs ENVOY_USER and ENVOY_USER_PASS to generate a token')
+    sys.exit(1)
 
 if USE_FREEDS:
     print (dt_string,'FREEDS is active, using topic:', MQTT_TOPIC_FREEDS)
@@ -314,12 +373,9 @@ def scrape_stream_production():
     global ENVOY_TOKEN
     ENVOY_TOKEN=token_gen(ENVOY_TOKEN)
     while True:
-        delay = RETRY_DELAY  # default for errors, set to poll_interval on success
+        delay = max(RETRY_DELAY, 1)  # floor the error retry at 1s; poll_interval on success
         try:
-            if ENVOY_USE_HTTPS:
-                url = 'https://%s/production.json' % ENVOY_HOST
-            else:
-                url = 'http://%s/production.json' % ENVOY_HOST
+            url = '%s://%s/production.json' % (ENVOY_SCHEME, ENVOY_HOST)
             headers = {"Authorization": "Bearer " + ENVOY_TOKEN}
             stream = session.get(url, timeout=5, verify=False, headers=headers)
             if stream.status_code == 401:
@@ -350,7 +406,7 @@ def scrape_stream_livedata():
     ENVOY_TOKEN=token_gen(ENVOY_TOKEN)
     activate_json={"enable": 1}
     while True:
-        delay = RETRY_DELAY  # default for errors, set to poll_interval on success
+        delay = max(RETRY_DELAY, 1)  # floor the error retry at 1s; poll_interval on success
         try:
             url = 'https://%s/ivp/livedata/status' % ENVOY_HOST 
             headers = {"Authorization": "Bearer " + ENVOY_TOKEN}
@@ -395,7 +451,7 @@ def scrape_stream_meters():
     global ENVOY_TOKEN
     ENVOY_TOKEN=token_gen(ENVOY_TOKEN)
     while True:
-        delay = RETRY_DELAY  # default for errors, set to poll_interval on success
+        delay = max(RETRY_DELAY, 1)  # floor the error retry at 1s; poll_interval on success
         try:
             url = 'https://%s/ivp/meters/readings' % ENVOY_HOST
             if DEBUG: print(dt_string, 'Url:', url)
@@ -439,10 +495,7 @@ def scrape_stream():
     marker = b'data: '
     while True:
         try:
-            if ENVOY_USE_HTTPS:
-                url = 'https://%s/stream/meter' % ENVOY_HOST
-            else:
-                url = 'http://%s/stream/meter' % ENVOY_HOST
+            url = '%s://%s/stream/meter' % (ENVOY_SCHEME, ENVOY_HOST)
             if DEBUG: print(dt_string, 'Url:', url)
             # Long-lived stream, reconnects are rare, so a shared session gives almost no benefit here. It is used anyway for consistency.
             stream = session.get(url, auth=auth, stream=True, timeout=5)
@@ -457,7 +510,7 @@ def scrape_stream():
                     client.publish(topic= MQTT_TOPIC , payload= json_string, qos=0 )
         except requests.exceptions.RequestException as e:
             print(dt_string, ' Exception fetching stream data: %s' % e)
-            time.sleep(RETRY_DELAY)
+            time.sleep(max(RETRY_DELAY, 1))
 
 def main():
     #Use url https://envoy.local/production.json
